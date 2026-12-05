@@ -225,6 +225,20 @@ scratch) across every social platform and queueing it to go out:
   **blocks every deployment outright** (Vercel rejects the whole build at
   validation), so don't loosen this without upgrading first.
 
+## Talk to Adrien
+
+A voice-first conversational interface — the primary way the product is meant to be used going forward, with every other tab as a manual fallback. Sign in, and Adrien asks what you need; you talk, it answers out loud, and it actually does things (checks live performance, builds a paused campaign, generates copy/images) via tool calls into the same backend every other tab uses.
+
+- **`/talk`** — a simple animated avatar (geometric head, state-driven glow/mouth animation for idle/listening/thinking/speaking — not a photorealistic render, which would be a much bigger separate project), a push-to-talk mic button, and a text box as a fallback for anyone who can't or doesn't want to use voice.
+- **`/api/chat`** — the actual brain: an Anthropic tool-use loop with access to `get_ads_performance`, `get_business_performance`, `get_social_performance`, `get_scheduled_posts`, `get_content_plan`, `generate_ad_copy`, `generate_platform_copy`, `generate_image`, `create_meta_campaign`, `create_google_search_campaign`, and `remember_for_later`. **There is deliberately no "activate" tool** — every campaign it creates is paused, exactly like Creative Factory, and the system prompt instructs it to always restate details and get explicit confirmation before creating anything. Spending money stays a manual button click in the UI, never something the model can trigger mid-conversation.
+- **`/api/chat/greeting`** — checks for any `remember_for_later` note whose month matches now or next month and hasn't been brought up in the last 14 days, and works it into Adrien's opening line (e.g. "last time you mentioned launching something in August"). This is the "memory" piece — notes persist across sessions (Redis/in-memory, same pattern as everywhere else), and only surface once per note per sign-in window, not every single time.
+- **`/api/chat/speak`** — text-to-speech via ElevenLabs when configured; the page falls back to the browser's free built-in `speechSynthesis` otherwise, which is noticeably more robotic and can't guarantee a specific accent.
+- **Voice input** uses the browser's built-in `SpeechRecognition` — only available (prefixed) in Chromium-based browsers (Chrome, Edge) today. Safari and Firefox don't support it at all, so the mic button is hidden there and the text box is the only way in.
+
+**Setup**: `ANTHROPIC_API_KEY` for the conversation itself (required — without it `/api/chat` returns a clear error rather than a broken chat). `ELEVENLABS_API_KEY` and `ELEVENLABS_VOICE_ID` are optional for a proper Australian voice; without them, every reply still gets read aloud, just via the browser's own (more robotic) voice instead.
+
+**What's simplified for now, deliberately**: the chat's `create_meta_campaign`/`create_google_search_campaign` tools build a single ad set/ad group, single ad — matching how someone naturally describes one campaign in conversation. A full multi-ad-set, multi-platform-targeting build still goes through Creative Factory's form, which the chat will point you to for that. TikTok/LinkedIn ads have no API tool yet, same as everywhere else in this app — Adrien says so plainly rather than pretending it can.
+
 ## Adrien Brain
 
 The orchestration layer on top of Content Studio and the Scheduler — the
