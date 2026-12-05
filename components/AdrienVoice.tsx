@@ -5,10 +5,6 @@ import AdrienAvatar, { AvatarState } from "./AdrienAvatar";
 
 type TranscriptEntry = { role: "user" | "assistant"; text: string };
 
-// The Web Speech API has no official TypeScript lib types and is only
-// available (prefixed) in Chromium-based browsers today — Safari and
-// Firefox don't support SpeechRecognition, so the mic button is hidden
-// there and the text box is the only way in.
 type SpeechRecognitionLike = {
   lang: string;
   continuous: boolean;
@@ -25,7 +21,7 @@ export default function AdrienVoice() {
   const [avatarState, setAvatarState] = useState<AvatarState>("idle");
   const [micSupported, setMicSupported] = useState(false);
   const [textInput, setTextInput] = useState("");
-  const [ttsMode, setTtsMode] = useState<"elevenlabs" | "browser" | null>(null);
+  const [started, setStarted] = useState(false);
 
   const rawMessagesRef = useRef<{ role: "user" | "assistant"; content: unknown }[]>([]);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
@@ -33,7 +29,9 @@ export default function AdrienVoice() {
   const elevenLabsAvailableRef = useRef<boolean | null>(null);
 
   useEffect(() => {
-    const SpeechRecognitionCtor = (window as unknown as { SpeechRecognition?: new () => SpeechRecognitionLike; webkitSpeechRecognition?: new () => SpeechRecognitionLike }).SpeechRecognition ?? (window as unknown as { webkitSpeechRecognition?: new () => SpeechRecognitionLike }).webkitSpeechRecognition;
+    const SpeechRecognitionCtor =
+      (window as unknown as { SpeechRecognition?: new () => SpeechRecognitionLike }).SpeechRecognition ??
+      (window as unknown as { webkitSpeechRecognition?: new () => SpeechRecognitionLike }).webkitSpeechRecognition;
     if (SpeechRecognitionCtor) {
       setMicSupported(true);
       const recognition = new SpeechRecognitionCtor();
@@ -54,9 +52,6 @@ export default function AdrienVoice() {
 
   async function speak(text: string) {
     setAvatarState("speaking");
-    // Only probe the ElevenLabs endpoint once per page load — after the
-    // first miss (no key configured), skip straight to the free browser
-    // voice instead of a wasted network round-trip on every reply.
     if (elevenLabsAvailableRef.current !== false) {
       try {
         const res = await fetch("/api/chat/speak", {
@@ -66,7 +61,6 @@ export default function AdrienVoice() {
         });
         if (res.ok) {
           elevenLabsAvailableRef.current = true;
-          setTtsMode("elevenlabs");
           const blob = await res.blob();
           const url = URL.createObjectURL(blob);
           const audio = new Audio(url);
@@ -80,13 +74,9 @@ export default function AdrienVoice() {
         elevenLabsAvailableRef.current = false;
       }
     }
-    setTtsMode("browser");
     if ("speechSynthesis" in window) {
       const utterance = new SpeechSynthesisUtterance(text);
       const voices = window.speechSynthesis.getVoices();
-      // Accent doesn't matter — just pick the best-sounding free voice
-      // available. Browsers' own "enhanced"/network voices (often labeled
-      // Google/Natural/Neural) sound far less robotic than the default.
       const best =
         voices.find((v) => /en-/i.test(v.lang) && /(google|natural|neural)/i.test(v.name)) ??
         voices.find((v) => /en-/i.test(v.lang) && v.localService === false) ??
@@ -102,6 +92,7 @@ export default function AdrienVoice() {
 
   async function sendMessage(text: string) {
     if (!text.trim()) return;
+    setStarted(true);
     setTranscript((prev) => [...prev, { role: "user", text }]);
     rawMessagesRef.current.push({ role: "user", content: text });
     setAvatarState("thinking");
@@ -142,9 +133,7 @@ export default function AdrienVoice() {
       sendMessage(said);
     };
     recognition.onerror = () => setAvatarState("idle");
-    recognition.onend = () => {
-      setAvatarState((s) => (s === "listening" ? "idle" : s));
-    };
+    recognition.onend = () => setAvatarState((s) => (s === "listening" ? "idle" : s));
     recognition.start();
   }
 
@@ -155,53 +144,75 @@ export default function AdrienVoice() {
     sendMessage(text);
   }
 
-  return (
-    <div className="max-w-2xl mx-auto px-4 pb-8">
-      <section className="rounded-2xl border-2 border-violet-500/25 bg-violet-950/10 p-6 md:p-8 shadow-sm flex flex-col items-center">
+  const micButton = micSupported && (
+    <button
+      onClick={toggleListening}
+      disabled={avatarState === "thinking" || avatarState === "speaking"}
+      className={`rounded-full flex items-center justify-center transition disabled:opacity-40 ${
+        started ? "w-12 h-12 text-lg" : "w-16 h-16 text-2xl"
+      } ${avatarState === "listening" ? "bg-emerald-600" : "bg-white text-black"}`}
+    >
+      🎙️
+    </button>
+  );
+
+  // Before the conversation starts: nothing but Adrien, centered, full screen.
+  if (!started) {
+    return (
+      <div className="min-h-screen bg-black flex flex-col items-center justify-center gap-8 px-4">
         <AdrienAvatar state={avatarState} />
-
-        {micSupported ? (
-          <button
-            onClick={toggleListening}
-            disabled={avatarState === "thinking" || avatarState === "speaking"}
-            className={`mt-6 rounded-full w-16 h-16 flex items-center justify-center text-2xl transition disabled:opacity-40 ${
-              avatarState === "listening" ? "bg-emerald-600" : "bg-white text-black"
-            }`}
-          >
-            🎙️
-          </button>
-        ) : (
-          <div className="mt-6 text-xs text-white/40 text-center max-w-xs">
-            Voice input needs a Chromium-based browser (Chrome, Edge) — use the text box below here instead.
-          </div>
+        {micButton}
+        {!micSupported && (
+          <p className="text-xs text-white/30 text-center max-w-xs">
+            Voice needs Chrome or Edge — type instead.
+          </p>
         )}
-
-        {ttsMode === "browser" && (
-          <div className="mt-2 text-[10px] text-white/40">Using your browser's free built-in voice.</div>
-        )}
-
-        <div className="w-full mt-8 space-y-3 max-h-80 overflow-y-auto">
-          {transcript.map((t, i) => (
-            <div key={i} className={`text-sm ${t.role === "user" ? "text-right" : "text-left"}`}>
-              <span className={`inline-block rounded-xl px-3 py-2 max-w-[85%] ${t.role === "user" ? "bg-white text-black" : "bg-white/10 text-white"}`}>
-                {t.text}
-              </span>
-            </div>
-          ))}
-        </div>
-
-        <form onSubmit={handleTextSubmit} className="w-full mt-4 flex gap-2">
+        <form onSubmit={handleTextSubmit} className="w-full max-w-sm flex gap-2">
           <input
             value={textInput}
             onChange={(e) => setTextInput(e.target.value)}
-            placeholder="Or type here instead…"
-            className="flex-1 rounded-lg border border-white/15 bg-transparent px-3 py-2 text-sm"
+            placeholder="Or type here…"
+            className="flex-1 rounded-lg border border-white/15 bg-transparent px-3 py-2 text-sm text-white"
           />
           <button type="submit" className="rounded-lg bg-white text-black text-sm font-semibold px-4 py-2">
             Send
           </button>
         </form>
-      </section>
+      </div>
+    );
+  }
+
+  // Once talking: Adrien drops to a corner, the conversation takes the floor.
+  return (
+    <div className="min-h-screen bg-black flex flex-col">
+      <div className="fixed top-5 right-5 z-10">
+        <AdrienAvatar state={avatarState} compact />
+      </div>
+
+      <div className="flex-1 max-w-2xl w-full mx-auto px-4 pt-8 pb-28 space-y-3 overflow-y-auto">
+        {transcript.map((t, i) => (
+          <div key={i} className={`text-sm ${t.role === "user" ? "text-right" : "text-left"}`}>
+            <span className={`inline-block rounded-xl px-3.5 py-2 max-w-[85%] ${t.role === "user" ? "bg-white text-black" : "bg-white/10 text-white"}`}>
+              {t.text}
+            </span>
+          </div>
+        ))}
+      </div>
+
+      <div className="fixed bottom-0 inset-x-0 bg-gradient-to-t from-black via-black/90 to-transparent pt-6 pb-5 px-4">
+        <form onSubmit={handleTextSubmit} className="max-w-2xl mx-auto flex items-center gap-2">
+          {micButton}
+          <input
+            value={textInput}
+            onChange={(e) => setTextInput(e.target.value)}
+            placeholder="Or type here…"
+            className="flex-1 rounded-lg border border-white/15 bg-transparent px-3 py-2 text-sm text-white"
+          />
+          <button type="submit" className="rounded-lg bg-white text-black text-sm font-semibold px-4 py-2">
+            Send
+          </button>
+        </form>
+      </div>
     </div>
   );
 }
