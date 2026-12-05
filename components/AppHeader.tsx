@@ -15,7 +15,7 @@ const TABS = [
 const HERO_COPY: Record<string, { eyebrow: string; heading: [string, string]; body: string }> = {
   "/talk": {
     eyebrow: "Talk to Adrien",
-    heading: ["Just talk.", "I've got it."],
+    heading: ["Your account manager.", "On call."],
     body: "Your personal account manager for every ad platform — run through campaigns, check performance, and build new ones, out loud.",
   },
   "/": {
