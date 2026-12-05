@@ -30,6 +30,7 @@ export default function AdrienVoice() {
   const rawMessagesRef = useRef<{ role: "user" | "assistant"; content: unknown }[]>([]);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const elevenLabsAvailableRef = useRef<boolean | null>(null);
 
   useEffect(() => {
     const SpeechRecognitionCtor = (window as unknown as { SpeechRecognition?: new () => SpeechRecognitionLike; webkitSpeechRecognition?: new () => SpeechRecognitionLike }).SpeechRecognition ?? (window as unknown as { webkitSpeechRecognition?: new () => SpeechRecognitionLike }).webkitSpeechRecognition;
@@ -53,31 +54,45 @@ export default function AdrienVoice() {
 
   async function speak(text: string) {
     setAvatarState("speaking");
-    try {
-      const res = await fetch("/api/chat/speak", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text }),
-      });
-      if (res.ok) {
-        setTtsMode("elevenlabs");
-        const blob = await res.blob();
-        const url = URL.createObjectURL(blob);
-        const audio = new Audio(url);
-        audioRef.current = audio;
-        audio.onended = () => setAvatarState("idle");
-        await audio.play();
-        return;
+    // Only probe the ElevenLabs endpoint once per page load — after the
+    // first miss (no key configured), skip straight to the free browser
+    // voice instead of a wasted network round-trip on every reply.
+    if (elevenLabsAvailableRef.current !== false) {
+      try {
+        const res = await fetch("/api/chat/speak", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text }),
+        });
+        if (res.ok) {
+          elevenLabsAvailableRef.current = true;
+          setTtsMode("elevenlabs");
+          const blob = await res.blob();
+          const url = URL.createObjectURL(blob);
+          const audio = new Audio(url);
+          audioRef.current = audio;
+          audio.onended = () => setAvatarState("idle");
+          await audio.play();
+          return;
+        }
+        elevenLabsAvailableRef.current = false;
+      } catch {
+        elevenLabsAvailableRef.current = false;
       }
-    } catch {
-      // fall through to browser TTS
     }
     setTtsMode("browser");
     if ("speechSynthesis" in window) {
       const utterance = new SpeechSynthesisUtterance(text);
       const voices = window.speechSynthesis.getVoices();
-      const auVoice = voices.find((v) => v.lang === "en-AU");
-      if (auVoice) utterance.voice = auVoice;
+      // Accent doesn't matter — just pick the best-sounding free voice
+      // available. Browsers' own "enhanced"/network voices (often labeled
+      // Google/Natural/Neural) sound far less robotic than the default.
+      const best =
+        voices.find((v) => /en-/i.test(v.lang) && /(google|natural|neural)/i.test(v.name)) ??
+        voices.find((v) => /en-/i.test(v.lang) && v.localService === false) ??
+        voices.find((v) => /en-/i.test(v.lang)) ??
+        voices[0];
+      if (best) utterance.voice = best;
       utterance.onend = () => setAvatarState("idle");
       window.speechSynthesis.speak(utterance);
     } else {
@@ -162,7 +177,7 @@ export default function AdrienVoice() {
         )}
 
         {ttsMode === "browser" && (
-          <div className="mt-2 text-[10px] text-amber-400">Using your browser's built-in voice — set ELEVENLABS_API_KEY for a proper Australian voice.</div>
+          <div className="mt-2 text-[10px] text-white/40">Using your browser's free built-in voice.</div>
         )}
 
         <div className="w-full mt-8 space-y-3 max-h-80 overflow-y-auto">
