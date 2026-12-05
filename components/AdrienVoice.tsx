@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import AdrienAvatar, { AvatarState } from "./AdrienAvatar";
 
 type TranscriptEntry = { role: "user" | "assistant"; text: string };
@@ -22,11 +23,15 @@ export default function AdrienVoice() {
   const [micSupported, setMicSupported] = useState(false);
   const [textInput, setTextInput] = useState("");
   const [started, setStarted] = useState(false);
+  const [levels, setLevels] = useState<number[] | undefined>(undefined);
 
   const rawMessagesRef = useRef<{ role: "user" | "assistant"; content: unknown }[]>([]);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const elevenLabsAvailableRef = useRef<boolean | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const rafRef = useRef<number | null>(null);
 
   useEffect(() => {
     const SpeechRecognitionCtor =
@@ -50,6 +55,37 @@ export default function AdrienVoice() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  function stopLevelLoop() {
+    if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    rafRef.current = null;
+    setLevels(undefined);
+  }
+
+  function startLevelLoop(audio: HTMLAudioElement) {
+    try {
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (!audioCtxRef.current) audioCtxRef.current = new AudioCtx();
+      const ctx = audioCtxRef.current;
+      const source = ctx.createMediaElementSource(audio);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 64;
+      source.connect(analyser);
+      analyser.connect(ctx.destination);
+      analyserRef.current = analyser;
+
+      const data = new Uint8Array(analyser.frequencyBinCount);
+      const tick = () => {
+        analyser.getByteFrequencyData(data);
+        setLevels(Array.from(data).map((v) => v / 255));
+        rafRef.current = requestAnimationFrame(tick);
+      };
+      tick();
+    } catch {
+      // Web Audio API unavailable or blocked — the CSS fallback animation in
+      // AdrienAvatar still conveys motion, just not truly amplitude-driven.
+    }
+  }
+
   async function speak(text: string) {
     setAvatarState("speaking");
     if (elevenLabsAvailableRef.current !== false) {
@@ -65,8 +101,12 @@ export default function AdrienVoice() {
           const url = URL.createObjectURL(blob);
           const audio = new Audio(url);
           audioRef.current = audio;
-          audio.onended = () => setAvatarState("idle");
+          audio.onended = () => {
+            setAvatarState("idle");
+            stopLevelLoop();
+          };
           await audio.play();
+          startLevelLoop(audio);
           return;
         }
         elevenLabsAvailableRef.current = false;
@@ -156,11 +196,13 @@ export default function AdrienVoice() {
     </button>
   );
 
-  // Before the conversation starts: nothing but Adrien, centered, full screen.
   if (!started) {
     return (
-      <div className="min-h-screen bg-black flex flex-col items-center justify-center gap-8 px-4">
-        <AdrienAvatar state={avatarState} />
+      <div className="min-h-screen bg-black flex flex-col items-center justify-center gap-8 px-4 relative">
+        <Link href="/dashboard" className="absolute top-5 left-5 text-xs text-white/25 hover:text-white/50 transition">
+          Dashboard →
+        </Link>
+        <AdrienAvatar state={avatarState} levels={levels} />
         {micButton}
         {!micSupported && (
           <p className="text-xs text-white/30 text-center max-w-xs">
@@ -185,8 +227,11 @@ export default function AdrienVoice() {
   // Once talking: Adrien drops to a corner, the conversation takes the floor.
   return (
     <div className="min-h-screen bg-black flex flex-col">
+      <Link href="/dashboard" className="fixed top-5 left-5 z-10 text-xs text-white/25 hover:text-white/50 transition">
+        Dashboard →
+      </Link>
       <div className="fixed top-5 right-5 z-10">
-        <AdrienAvatar state={avatarState} compact />
+        <AdrienAvatar state={avatarState} compact levels={levels} />
       </div>
 
       <div className="flex-1 max-w-2xl w-full mx-auto px-4 pt-8 pb-28 space-y-3 overflow-y-auto">

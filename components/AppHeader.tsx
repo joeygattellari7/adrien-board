@@ -4,8 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 const TABS = [
-  { href: "/talk", label: "Talk to Adrien" },
-  { href: "/", label: "Dashboard" },
+  { href: "/dashboard", label: "Dashboard" },
   { href: "/creative-factory", label: "Creative Factory" },
   { href: "/content-studio", label: "Content Studio" },
   { href: "/adrien-brain", label: "Adrien Brain" },
@@ -13,12 +12,7 @@ const TABS = [
 ];
 
 const HERO_COPY: Record<string, { eyebrow: string; heading: [string, string]; body: string }> = {
-  "/talk": {
-    eyebrow: "Talk to Adrien",
-    heading: ["Your account manager.", "On call."],
-    body: "Your personal account manager for every ad platform — run through campaigns, check performance, and build new ones, out loud.",
-  },
-  "/": {
+  "/dashboard": {
     eyebrow: "Dashboard",
     heading: ["Every channel.", "One view."],
     body: "Sales, ads, and social — pulled live from Meta, Google, and Bite, in one place, updated in real time.",
